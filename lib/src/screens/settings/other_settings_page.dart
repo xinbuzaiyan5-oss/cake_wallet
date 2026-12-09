@@ -191,6 +191,11 @@ class OtherSettingsPage extends BasePage {
                 "dev": FeatureFlag.hasDevOptions == false
                     ? []
                     : [
+                        if (_otherSettingsViewModel.walletType == WalletType.monero)
+                          ListItemRegularRow(
+                              keyValue: '[dev] dummy funds',
+                              label: '[dev] Dummy funds',
+                              onTap: () => Navigator.of(context).pushNamed(Routes.devDummyFunds)),
                         if (CiBuildOverlay.isCiBuild)
                           ListItemToggle(
                               keyValue: "[dev] show commit/branch overlay",

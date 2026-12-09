@@ -5,6 +5,7 @@ import 'dart:io' show Platform;
 import 'package:cake_wallet/.secrets.g.dart' as secrets;
 import 'package:cake_wallet/bitcoin/bitcoin.dart';
 import 'package:cake_wallet/core/key_service.dart';
+import 'package:cake_wallet/dev/dummy_funds/dummy_funds_store.dart';
 import "package:cake_wallet/view_model/wallet_account_list/wallet_account_label.dart";
 import 'package:cake_wallet/view_model/wallet_account_list/wallet_account_list_view_model.dart';
 import 'package:cake_wallet/view_model/wallet_account_list/account_list_item.dart';
@@ -100,8 +101,10 @@ abstract class DashboardViewModelBase with Store {
       required this.payjoinTransactionsStore,
       required this.transactionNotesStore,
       required this.sharedPreferences,
-      required this.keyService})
-      : hasTradeAction = true,
+      required this.keyService,
+      DummyFundsStore? dummyFunds})
+      : dummyFundsStore = dummyFunds ?? DummyFundsStore.disabled(),
+        hasTradeAction = true,
         hasSwapAction = true,
         isShowFirstYatIntroduction = false,
         isShowSecondYatIntroduction = false,
@@ -174,6 +177,10 @@ abstract class DashboardViewModelBase with Store {
       }
       return length * confirmations;
     }, _transactionDisposerCallback, delay: 300);
+
+    _dummyFundsDisposer = reaction((_) => dummyFundsStore.revision.value, (_) {
+      if (wallet.type == WalletType.monero) _reloadTransactions();
+    });
 
     if (hasSilentPayments) {
       silentPaymentsScanningActive = bitcoin!.getScanningActive(wallet);
@@ -318,7 +325,14 @@ abstract class DashboardViewModelBase with Store {
     transactions.clear();
     _historyKeyIndex = 0;
 
-    final filteredTransactions = _currentAccountTransactions(wallet);
+    final filteredTransactions = [
+      ..._currentAccountTransactions(wallet),
+      if (wallet.type == WalletType.monero)
+        ...dummyFundsStore.transactionsFor(
+          walletId: wallet.id,
+          accountIndex: wallet.currentAccountIndex,
+        ),
+    ];
     filteredTransactions.sort((a, b) => a.date.compareTo(b.date));
 
 
@@ -847,6 +861,7 @@ abstract class DashboardViewModelBase with Store {
 
   final KeyService keyService;
   final SharedPreferences sharedPreferences;
+  final DummyFundsStore dummyFundsStore;
 
   @observable
   bool silentPaymentsScanningActive = false;
@@ -1243,6 +1258,8 @@ abstract class DashboardViewModelBase with Store {
 
   ReactionDisposer? _transactionDisposer;
 
+  ReactionDisposer? _dummyFundsDisposer;
+
   ReactionDisposer? _walletChangeDisposer;
 
   ReactionDisposer? _chainChangeDisposer;
@@ -1573,6 +1590,10 @@ abstract class DashboardViewModelBase with Store {
     if (!settingsStore.showTransactionNotesInHistory ||
         getTransactionType(transaction).isNotEmpty) {
       return "";
+    }
+
+    if (isDummyTransaction(transaction)) {
+      return transaction.additionalInfo['note'] as String? ?? '';
     }
 
     return transactionNotesStore.noteOf(transaction.txHash, primaryAddress);

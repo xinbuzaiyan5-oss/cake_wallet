@@ -124,6 +124,7 @@ class Routes {
   static const devMoneroCallProfiler = '/dev/monero_call_profiler';
   static const devMoneroWalletCacheDebug = '/dev/monero_wallet_cache_debug';
 
+  static const devDummyFunds = '/dev/dummy_funds';
   static const devSharedPreferences = '/dev/shared_preferences';
   static const devSecurePreferences = '/dev/secure_preferences';
   static const devSocketHealthLogs = '/dev/socket_health_logs';

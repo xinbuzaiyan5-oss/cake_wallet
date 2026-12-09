@@ -1,0 +1,255 @@
+name: Build IPA
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: build-ipa-${{ github.ref_name }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  CW_DOCKER_REGISTRY: ghcr.io/${{ github.repository }}
+  CW_DOCKER_USE_CLOUD: "true"
+
+jobs:
+  torch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          df -h
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build torch
+        run: ./scripts/ios/docker/build.sh --only torch
+
+  monero:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          df -h
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build monero_c
+        run: |
+          ./scripts/ios/docker/build.sh --only monero
+          ./scripts/ios/docker/build.sh --only monero --merge
+
+  ipa:
+    needs: [torch, monero]
+    runs-on: xcode-27
+    timeout-minutes: 360
+    env:
+      FLUTTER_VERSION: "3.41.9"
+      GO_VERSION: "1.24.1"
+    steps:
+      - name: Select Xcode
+        run: |
+          if [ -d /Applications/Xcode_27.1.app ]; then
+            sudo xcode-select -s /Applications/Xcode_27.1.app
+          elif [ -d /Applications/Xcode_27.app ]; then
+            sudo xcode-select -s /Applications/Xcode_27.app
+          fi
+          xcodebuild -version
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Configure git
+        run: |
+          git config --global user.email "ci@localhost"
+          git config --global user.name "IPA build"
+
+      - name: Authenticate git for GitHub clones
+        run: |
+          git config --global --unset-all credential.helper || true
+          git config --global url."https://x-access-token:${{ github.token }}@github.com/".insteadOf "https://github.com/"
+
+      - name: Patch missing git sources
+        run: ./scripts/patch_git_sources.sh
+
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+
+      - name: Add Rust iOS target
+        run: rustup target add aarch64-apple-ios
+
+      - name: Install protoc
+        env:
+          PROTOC_VERSION: "35.1"
+        run: |
+          set -euo pipefail
+          curl -sSL --retry 3 --retry-delay 5 -o "$RUNNER_TEMP/protoc.zip" \
+            "https://github.com/protocolbuffers/protobuf/releases/download/v${PROTOC_VERSION}/protoc-${PROTOC_VERSION}-osx-universal_binary.zip"
+          unzip -q -o "$RUNNER_TEMP/protoc.zip" -d "$RUNNER_TEMP/protoc"
+          rm -f "$RUNNER_TEMP/protoc.zip"
+          echo "$RUNNER_TEMP/protoc/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/protoc/bin/protoc" --version
+
+      - name: Add placeholder secrets
+        run: |
+          set -euo pipefail
+          for file in \
+            cw_bitcoin/lib/.secrets.g.dart \
+            cw_evm/lib/.secrets.g.dart \
+            cw_solana/lib/.secrets.g.dart \
+            cw_core/lib/.secrets.g.dart \
+            cw_nano/lib/.secrets.g.dart \
+            cw_tron/lib/.secrets.g.dart
+          do
+            mkdir -p "$(dirname "$file")"
+            : > "$file"
+          done
+          echo "const polygonScanApiKey = '';" >> cw_evm/lib/.secrets.g.dart
+          echo "const etherScanApiKey = '';" >> cw_evm/lib/.secrets.g.dart
+          echo "const moralisApiKey = '';" >> cw_evm/lib/.secrets.g.dart
+          echo "const nowNodesApiKey = '';" >> cw_evm/lib/.secrets.g.dart
+          echo "const blinkApiKey = '';" >> cw_evm/lib/.secrets.g.dart
+          echo "const ankrApiKey = '';" >> cw_solana/lib/.secrets.g.dart
+          echo "const chainStackApiKey = '';" >> cw_solana/lib/.secrets.g.dart
+          echo "const moralisApiKey = '';" >> cw_solana/lib/.secrets.g.dart
+          echo "const nano2ApiKey = '';" >> cw_nano/lib/.secrets.g.dart
+          echo "const nanoNowNodesApiKey = '';" >> cw_nano/lib/.secrets.g.dart
+          echo "const tronGridApiKey = '';" >> cw_tron/lib/.secrets.g.dart
+          echo "const tronNowNodesApiKey = '';" >> cw_tron/lib/.secrets.g.dart
+          echo "const breezApiKey = '';" >> cw_bitcoin/lib/.secrets.g.dart
+
+      - name: Set up crane
+        run: |
+          set -euo pipefail
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+          export PATH="$PATH:$(go env GOPATH)/bin"
+          command -v crane >/dev/null || go install github.com/google/go-containerregistry/cmd/crane@v0.22.1
+          echo "${{ secrets.GITHUB_TOKEN }}" \
+            | crane auth login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Fetch prebuilt torch xcframework
+        run: |
+          set -euo pipefail
+          IMAGE="$(./scripts/ios/docker/build.sh --image torch)"
+          TMP="$(mktemp -d)"
+          crane export "$IMAGE" - | tar -x -C "$TMP"
+          rsync -a "$TMP/w/" .
+          rm -rf "$TMP"
+          test -d scripts/torch_dart/ios/LibTorch.xcframework/ios-arm64
+
+      - name: Fetch prebuilt monero_c and generate xcframeworks
+        run: |
+          set -euo pipefail
+          IMAGE="$(./scripts/ios/docker/build.sh --image monero)"
+          TMP="$(mktemp -d)"
+          crane export "$IMAGE" - | tar -x -C "$TMP"
+          rsync -a "$TMP/w/" .
+          rm -rf "$TMP"
+          MONEROC_TAG="$(ls scripts/monero_c/release)"
+          pushd scripts/ios
+            MONEROC_TAG="$MONEROC_TAG" ./gen_framework.sh
+          popd
+          test -f ios/MoneroWallet.xcframework/ios-arm64/MoneroWallet.framework/MoneroWallet
+          sed -i '' \
+            -e '/WowneroWallet\.xcframework/d' \
+            -e '/ZanoWallet\.xcframework/d' \
+            ios/Runner.xcodeproj/project.pbxproj
+
+      - name: Prepare reown_flutter
+        run: ./scripts/prepare_reown.sh
+
+      - name: Configure the iOS app
+        run: |
+          pushd scripts/ios
+            source ./app_env.sh cakewallet
+            export APP_IOS_NAME="Cake (CI)"
+            export APP_IOS_BUILD_NUMBER="${{ github.run_number }}"
+            ./app_config.sh
+          popd
+
+      - name: Generate app secrets
+        run: dart run tool/generate_new_secrets.dart
+
+      - name: Build mwebd
+        run: |
+          pushd cw_mweb
+            flutter pub get
+          popd
+          pushd scripts/ios
+            ./build_mwebd.sh
+          popd
+
+      - name: Build decred
+        run: |
+          pushd cw_decred
+            flutter pub get
+          popd
+          pushd scripts/ios
+            ./build_decred.sh
+          popd
+
+      - name: Build generated code
+        run: ./model_generator.sh -j 4
+
+      - name: Generate localization
+        run: dart run tool/generate_localization.dart
+
+      - name: Compile graphics
+        run: ./compile_graphics.sh
+
+      - name: Build unsigned IPA
+        run: |
+          flutter build ipa \
+            --release \
+            --no-codesign \
+            --dart-define=CI_COMMIT="$(git rev-parse HEAD)" \
+            --dart-define=CI_BRANCH="${{ github.ref_name }}" \
+            --dart-define=hasDevOptions=true
+
+      - name: Pack an IPA artifact
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          if compgen -G "build/ios/ipa/*.ipa" > /dev/null; then
+            cp build/ios/ipa/*.ipa dist/
+          else
+            APP="$(find build/ios/archive -name 'Runner.app' -type d | head -1)"
+            test -n "$APP"
+            rm -rf "$RUNNER_TEMP/Payload"
+            mkdir -p "$RUNNER_TEMP/Payload"
+            cp -R "$APP" "$RUNNER_TEMP/Payload/"
+            (cd "$RUNNER_TEMP" && zip -r -y "$GITHUB_WORKSPACE/dist/CakeWallet-unsigned.ipa" Payload)
+          fi
+          ls -lh dist
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ios-ipa
+          path: dist/*.ipa
+          if-no-files-found: error
+          retention-days: 14

@@ -1,6 +1,7 @@
 import "package:cw_core/wallet_type.dart";
 
 class PreferencesKey {
+  static const devDummyFunds = 'dev_dummy_funds_v1';
   static const currentWalletType = 'current_wallet_type';
   static const currentWalletName = 'current_wallet_name';
   static const accountsHomePromoDismissed = 'accounts_home_promo_dismissed';

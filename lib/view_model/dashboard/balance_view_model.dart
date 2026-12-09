@@ -1,4 +1,5 @@
 import 'package:cake_wallet/bitcoin/bitcoin.dart';
+import 'package:cake_wallet/dev/dummy_funds/dummy_funds_store.dart';
 import 'package:cake_wallet/core/utilities.dart';
 import 'package:cake_wallet/entities/balance_display_mode.dart';
 import 'package:cake_wallet/entities/calculate_fiat_amount.dart';
@@ -109,10 +110,14 @@ class BalanceViewModel = BalanceViewModelBase with _$BalanceViewModel;
 
 abstract class BalanceViewModelBase with Store {
   BalanceViewModelBase(
-      {required this.appStore, required this.settingsStore, required this.fiatConversionStore})
+      {required this.appStore,
+      required this.settingsStore,
+      required this.fiatConversionStore,
+      DummyFundsStore? dummyFunds})
       : isReversing = false,
         isShowCard = appStore.wallet?.walletInfo.isShowIntroCakePayCard ?? false,
-        wallet = appStore.wallet! {
+        wallet = appStore.wallet!,
+        dummyFundsStore = dummyFunds ?? DummyFundsStore.disabled() {
     reaction((_) => appStore.wallet, (wallet) {
       _onWalletChange(wallet);
       _checkMweb();
@@ -132,6 +137,7 @@ abstract class BalanceViewModelBase with Store {
   final AppStore appStore;
   final SettingsStore settingsStore;
   final FiatConversionStore fiatConversionStore;
+  final DummyFundsStore dummyFundsStore;
 
   @observable
   bool isReversing;
@@ -267,7 +273,12 @@ abstract class BalanceViewModelBase with Store {
 
   @computed
   Map<CryptoCurrency, BalanceRecord> get balances {
+    final dummyTotal = dummyFundsStore.totalFor(
+      walletId: wallet.id,
+      accountIndex: wallet.currentAccountIndex,
+    );
     return wallet.balance.map((key, value) {
+      value = applyDummyToBalance(currency: key, real: value, extra: dummyTotal);
       var secondAsset = key == CryptoCurrency.ltc ? CryptoCurrency.ltcmweb : key;
 
       if (displayMode == BalanceDisplayMode.hiddenBalance) {
@@ -498,9 +509,17 @@ abstract class BalanceViewModelBase with Store {
       return "●●●●●";
     }
 
+    final dummyTotal = dummyFundsStore.totalFor(
+      walletId: wallet.id,
+      accountIndex: wallet.currentAccountIndex,
+    );
     double ret = 0.0;
     for (final curr in wallet.balance.keys) {
-      final record = wallet.balance[curr]!;
+      final record = applyDummyToBalance(
+        currency: curr,
+        real: wallet.balance[curr]!,
+        extra: dummyTotal,
+      );
       final available = record.available - (record.secondAvailable ?? Money.zero(curr));
       final price = fiatConversionStore.prices[curr] ?? 0;
       ret += double.tryParse(calculateFiatAmount(price: price, cryptoAmount: available.toString())

@@ -102,6 +102,8 @@ import 'package:cake_wallet/src/screens/contact/contact_page.dart';
 import 'package:cake_wallet/src/screens/dashboard/edit_token_page.dart';
 import 'package:cake_wallet/src/screens/dashboard/home_settings_page.dart';
 import 'package:cake_wallet/src/screens/dashboard/pages/cake_features_page.dart';
+import 'package:cake_wallet/dev/dummy_funds/dummy_funds_store.dart';
+import 'package:cake_wallet/src/screens/dev/dummy_funds_page.dart';
 import 'package:cake_wallet/src/screens/dev/exchange_provider_logs_page.dart';
 import 'package:cake_wallet/src/screens/dev/monero_background_sync.dart';
 import 'package:cake_wallet/src/screens/dev/moneroc_cache_debug.dart';
@@ -517,10 +519,14 @@ Future<void> setup({
       appStore: getIt.get<AppStore>(),
       fiatConversionStore: getIt.get<FiatConversionStore>()));
 
+  getIt.registerLazySingleton<DummyFundsStore>(
+      () => DummyFundsStore(getIt.get<SharedPreferences>()));
+
   getIt.registerFactory(() => BalanceViewModel(
       appStore: getIt.get<AppStore>(),
       settingsStore: getIt.get<SettingsStore>(),
-      fiatConversionStore: getIt.get<FiatConversionStore>()));
+      fiatConversionStore: getIt.get<FiatConversionStore>(),
+      dummyFunds: getIt.get<DummyFundsStore>()));
 
   getIt.registerLazySingleton<ExchangeProviderRegistry>(() =>
       ExchangeProviderRegistry(sharedPreferences: getIt.get<SharedPreferences>(), settingsStore: getIt.get<SettingsStore>()));
@@ -590,7 +596,8 @@ Future<void> setup({
       payjoinTransactionsStore: getIt.get<PayjoinTransactionsStore>(),
       transactionNotesStore: getIt.get<TransactionNotesStore>(),
       sharedPreferences: getIt.get<SharedPreferences>(),
-      keyService: getIt.get<KeyService>()));
+      keyService: getIt.get<KeyService>(),
+      dummyFunds: getIt.get<DummyFundsStore>()));
 
   getIt.registerFactoryParam<CardCustomizerBloc, CardCustomizerBlocParams, void>(
       (params, _) {
@@ -925,7 +932,7 @@ Future<void> setup({
   });
 
   getIt.registerFactoryParam<WalletAccountListViewModel, AccountWallet, void>(
-          (wallet, _) => WalletAccountListViewModel(wallet));
+          (wallet, _) => WalletAccountListViewModel(wallet, dummyFunds: getIt.get<DummyFundsStore>()));
 
   getIt.registerFactoryParam<WalletAccountEditOrCreateViewModel, AccountWallet, AccountListItem?>(
           (wallet, account) =>
@@ -1276,6 +1283,7 @@ Future<void> setup({
       appStore: getIt.get<AppStore>(),
       sendViewModel: getIt.get<SendViewModel>(),
       canReplaceByFee: canReplaceByFee,
+      dummyFundsStore: getIt.get<DummyFundsStore>(),
     );
   });
 
@@ -1521,6 +1529,11 @@ Future<void> setup({
   getIt.registerFactoryParam<SeedVerificationPage, bool, void>((bool isNewWalletCreated, _) =>
       SeedVerificationPage(getIt.get<WalletSeedViewModel>(),
           isNewWalletCreated: isNewWalletCreated));
+
+  getIt.registerFactory(() => DummyFundsPage(
+        store: getIt.get<DummyFundsStore>(),
+        appStore: getIt.get<AppStore>(),
+      ));
 
   getIt.registerFactory(() => DevMoneroBackgroundSyncPage(getIt.get<DevMoneroBackgroundSync>()));
 

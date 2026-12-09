@@ -45,6 +45,7 @@ import 'package:cake_wallet/src/screens/dashboard/home_settings_page.dart';
 import 'package:cake_wallet/src/screens/dashboard/pages/nft_details_page.dart';
 import "package:cake_wallet/src/screens/dashboard/pages/nft_send_page.dart";
 import 'package:cake_wallet/src/screens/dashboard/sign_page.dart';
+import 'package:cake_wallet/src/screens/dev/dummy_funds_page.dart';
 import 'package:cake_wallet/src/screens/dev/exchange_provider_logs_page.dart';
 import 'package:cake_wallet/src/screens/dev/monero_background_sync.dart';
 import 'package:cake_wallet/src/screens/dev/moneroc_cache_debug.dart';
@@ -921,6 +922,10 @@ Route<dynamic> createRoute(RouteSettings settings) {
         (context) => getIt.get<BackgroundSyncPage>(),
       );
 
+    case Routes.devDummyFunds:
+      return MaterialPageRoute<void>(
+        builder: (_) => getIt.get<DummyFundsPage>(),
+      );
     case Routes.devMoneroBackgroundSync:
       return MaterialPageRoute<void>(
         builder: (_) => getIt.get<DevMoneroBackgroundSyncPage>(),

@@ -1,4 +1,5 @@
 import "package:cake_wallet/bitcoin/bitcoin.dart";
+import "package:cake_wallet/dev/dummy_funds/dummy_funds_store.dart";
 import "package:cake_wallet/core/address_validator.dart";
 import "package:cake_wallet/entities/priority_for_wallet_type.dart";
 import "package:cake_wallet/entities/transaction_description.dart";
@@ -139,6 +140,7 @@ class TxDetailRowDefinition {
         return resolvedAddress;
       },
       applicable: (vm) =>
+          !isDummyTransaction(vm.transactionInfo) &&
           vm.showRecipientAddress &&
           (vm.transactionInfo.to != null ||
               [WalletType.monero, WalletType.tron].contains(vm.wallet.type) ||
@@ -168,7 +170,8 @@ class TxDetailRowDefinition {
         vm.transactionInfo.additionalInfo["accountIndex"] as int,
         vm.transactionInfo.additionalInfo["addressIndex"] as int,
       ),
-      applicable: (vm) => vm.wallet.type == WalletType.monero,
+      applicable: (vm) =>
+          vm.wallet.type == WalletType.monero && !isDummyTransaction(vm.transactionInfo),
     ),
     TxDetailRowDefinition(
       keyString: "standard_list_item_transaction_key",
@@ -185,7 +188,8 @@ class TxDetailRowDefinition {
             description.transactionKey ??
             "";
       },
-      applicable: (vm) => vm.wallet.type == WalletType.monero,
+      applicable: (vm) =>
+          vm.wallet.type == WalletType.monero && !isDummyTransaction(vm.transactionInfo),
     ),
     TxDetailRowDefinition(
       keyString: "standard_list_item_lightning_preimage_key",
@@ -240,6 +244,7 @@ abstract class TransactionDetailsViewModelBase with Store {
     required AppStore appStore,
     required this.sendViewModel,
     this.canReplaceByFee = false,
+    this.dummyFundsStore,
   })  : items = [],
         rbfListItems = [],
         newFee = 0,
@@ -268,6 +273,24 @@ abstract class TransactionDetailsViewModelBase with Store {
       orElse: () => TransactionDescription(id: descriptionKey),
     );
 
+    if (isDummyTransaction(tx)) {
+      items.add(StandartListItem(
+        title: 'Asset',
+        value: tx.additionalInfo['asset'] as String? ?? 'XMR',
+        key: const ValueKey('standard_list_item_dummy_asset_key'),
+      ));
+      items.add(StandartListItem(
+        title: 'Network',
+        value: tx.additionalInfo['network'] as String? ?? '',
+        key: const ValueKey('standard_list_item_dummy_network_key'),
+      ));
+      items.add(StandartListItem(
+        title: 'Simulated',
+        value: 'Developer-only. Not broadcast, not spendable, and not stored in the wallet.',
+        key: const ValueKey('standard_list_item_dummy_notice_key'),
+      ));
+    }
+
     if (showRecipientAddress && !isRecipientAddressShown) {
       final recipientAddress = description.recipientAddress;
 
@@ -286,6 +309,16 @@ abstract class TransactionDetailsViewModelBase with Store {
   }
 
   void updateNote(String note) {
+    if (isDummyTransaction(transactionInfo)) {
+      transactionInfo.additionalInfo['note'] = note;
+      dummyFundsStore?.updateNote(
+        walletId: transactionInfo.additionalInfo['walletId'] as String? ?? wallet.id,
+        id: transactionInfo.id,
+        note: note,
+      );
+      return;
+    }
+
     final descriptionKey = "${transactionInfo.txHash}_${wallet.walletAddresses.primaryAddress}";
     final description = transactionDescriptionBox.values.firstWhere(
       (val) => val.id == descriptionKey || val.id == transactionInfo.txHash,
@@ -302,6 +335,10 @@ abstract class TransactionDetailsViewModelBase with Store {
   }
 
   String get note {
+    if (isDummyTransaction(transactionInfo)) {
+      return transactionInfo.additionalInfo['note'] as String? ?? '';
+    }
+
     final descriptionKey = "${transactionInfo.txHash}_${wallet.walletAddresses.primaryAddress}";
     final description = transactionDescriptionBox.values
       .firstWhereOrNull((val) => val.id == descriptionKey || val.id == transactionInfo.txHash,
@@ -310,6 +347,7 @@ abstract class TransactionDetailsViewModelBase with Store {
   }
 
   final TransactionInfo transactionInfo;
+  final DummyFundsStore? dummyFundsStore;
   final Box<TransactionDescription> transactionDescriptionBox;
   final WalletBase wallet;
   final SendViewModel sendViewModel;
@@ -428,7 +466,12 @@ abstract class TransactionDetailsViewModelBase with Store {
     return 0;
   }
 
+  bool get isSimulated => isDummyTransaction(transactionInfo);
+
   String get formattedTitle {
+    if (isSimulated) {
+      return 'Simulated receive · ${transactionInfo.additionalInfo['network']}';
+    }
     if (transactionInfo.additionalInfo['isIronwoodMigration'] == true) {
       return 'Migration';
     }
@@ -504,9 +547,12 @@ abstract class TransactionDetailsViewModelBase with Store {
     }
   }
 
-  String get explorerDescription => S.current.view_transaction_on + Uri.parse(_explorerUrl).host;
+  String get explorerDescription => isSimulated
+      ? 'Simulated transaction (not on chain)'
+      : S.current.view_transaction_on + Uri.parse(_explorerUrl).host;
 
   void launchExplorer() {
+    if (isSimulated) return;
     launchUrl(Uri.parse(_explorerUrl), mode: LaunchMode.externalApplication);
   }
 

@@ -177,6 +177,7 @@ class _TransactionDetailsModalState extends State<TransactionDetailsModal> {
                                 Observer(
                                   builder: (_) => NewListSections(
                                     sections: {
+                                      if (!widget.transactionDetailsViewModel.isSimulated)
                                       "view tx": [
                                         ListItemRegularRow(
                                           keyValue: "view tx on",
