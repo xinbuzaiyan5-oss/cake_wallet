@@ -5,7 +5,6 @@ on:
 
 permissions:
   contents: read
-  packages: write
 
 concurrency:
   group: build-ipa-${{ github.ref_name }}
@@ -14,10 +13,6 @@ concurrency:
 defaults:
   run:
     shell: bash
-
-env:
-  CW_DOCKER_REGISTRY: ghcr.io/${{ github.repository }}
-  CW_DOCKER_USE_CLOUD: "true"
 
 jobs:
   torch:
@@ -29,14 +24,23 @@ jobs:
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
           df -h
-      - name: Log in to GitHub Container Registry
-        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
       - name: Build torch
         run: ./scripts/ios/docker/build.sh --only torch
+      - name: Export torch xcframework
+        run: |
+          set -euo pipefail
+          TAG="$(./scripts/ios/docker/build.sh --image torch)"
+          cid="$(docker create "$TAG")"
+          mkdir -p "$RUNNER_TEMP/export"
+          docker cp "$cid:/w/scripts/torch_dart" "$RUNNER_TEMP/export/torch_dart"
+          docker rm "$cid"
+          test -d "$RUNNER_TEMP/export/torch_dart/ios/LibTorch.xcframework/ios-arm64"
+          tar -C "$RUNNER_TEMP/export" -cf torch-dart.tar torch_dart
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ios-torch
+          path: torch-dart.tar
+          retention-days: 3
 
   monero:
     runs-on: ubuntu-24.04
@@ -47,16 +51,25 @@ jobs:
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
           df -h
-      - name: Log in to GitHub Container Registry
-        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
       - name: Build monero_c
         run: |
           ./scripts/ios/docker/build.sh --only monero
           ./scripts/ios/docker/build.sh --only monero --merge
+      - name: Export monero libraries
+        run: |
+          set -euo pipefail
+          TAG="$(./scripts/ios/docker/build.sh --image monero)"
+          cid="$(docker create "$TAG")"
+          mkdir -p "$RUNNER_TEMP/export"
+          docker cp "$cid:/w/scripts/monero_c/release" "$RUNNER_TEMP/export/release"
+          docker rm "$cid"
+          test -n "$(ls -A "$RUNNER_TEMP/export/release")"
+          tar -C "$RUNNER_TEMP/export" -cf monero-release.tar release
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ios-monero
+          path: monero-release.tar
+          retention-days: 3
 
   ipa:
     needs: [torch, monero]
@@ -64,7 +77,6 @@ jobs:
     timeout-minutes: 360
     env:
       FLUTTER_VERSION: "3.41.9"
-      GO_VERSION: "1.24.1"
     steps:
       - name: Select Xcode
         run: |
@@ -94,10 +106,6 @@ jobs:
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
-
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
-        with:
-          go-version: ${{ env.GO_VERSION }}
 
       - name: Add Rust iOS target
         run: rustup target add aarch64-apple-ios
@@ -142,33 +150,20 @@ jobs:
           echo "const tronNowNodesApiKey = '';" >> cw_tron/lib/.secrets.g.dart
           echo "const breezApiKey = '';" >> cw_bitcoin/lib/.secrets.g.dart
 
-      - name: Set up crane
-        run: |
-          set -euo pipefail
-          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
-          export PATH="$PATH:$(go env GOPATH)/bin"
-          command -v crane >/dev/null || go install github.com/google/go-containerregistry/cmd/crane@v0.22.1
-          echo "${{ secrets.GITHUB_TOKEN }}" \
-            | crane auth login ghcr.io -u "${{ github.actor }}" --password-stdin
+      - name: Download native libraries
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: ios-*
+          path: native-deps
+          merge-multiple: true
 
-      - name: Fetch prebuilt torch xcframework
+      - name: Generate monero xcframeworks
         run: |
           set -euo pipefail
-          IMAGE="$(./scripts/ios/docker/build.sh --image torch)"
-          TMP="$(mktemp -d)"
-          crane export "$IMAGE" - | tar -x -C "$TMP"
-          rsync -a "$TMP/w/" .
-          rm -rf "$TMP"
+          tar -xf native-deps/torch-dart.tar -C scripts
+          mkdir -p scripts/monero_c
+          tar -xf native-deps/monero-release.tar -C scripts/monero_c
           test -d scripts/torch_dart/ios/LibTorch.xcframework/ios-arm64
-
-      - name: Fetch prebuilt monero_c and generate xcframeworks
-        run: |
-          set -euo pipefail
-          IMAGE="$(./scripts/ios/docker/build.sh --image monero)"
-          TMP="$(mktemp -d)"
-          crane export "$IMAGE" - | tar -x -C "$TMP"
-          rsync -a "$TMP/w/" .
-          rm -rf "$TMP"
           MONEROC_TAG="$(ls scripts/monero_c/release)"
           pushd scripts/ios
             MONEROC_TAG="$MONEROC_TAG" ./gen_framework.sh
